@@ -1,0 +1,47 @@
+# One command: docker compose up --build
+# Needs a .env file (copy .env.example) with JWT_SECRET, SECRET_KEY and one AI key.
+x-app: &app
+  build:
+    context: .
+    args:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://flow:flow@postgres:5432/flowstate
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: flow, POSTGRES_PASSWORD: flow, POSTGRES_DB: flowstate }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U flow -d flowstate"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+  api:
+    <<: *app
+    command: sh -c "npx prisma db push --skip-generate && npm run start:api"
+    ports: ["4000:4000"]
+  worker:
+    <<: *app
+    command: npm run start:worker
+    depends_on: [api]
+  web:
+    <<: *app
+    command: npm run start:web
+    ports: ["3000:3000"]
+    depends_on: [api]
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  pgdata:

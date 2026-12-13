@@ -1,0 +1,127 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  members      Member[]
+}
+
+model Workspace {
+  id        String     @id @default(cuid())
+  name      String
+  createdAt DateTime   @default(now())
+  members   Member[]
+  workflows Workflow[]
+  secrets   Secret[]
+}
+
+model Member {
+  userId      String
+  workspaceId String
+  role        String    @default("editor") // admin | editor | viewer
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([userId, workspaceId])
+}
+
+model Workflow {
+  id           String            @id @default(cuid())
+  workspaceId  String
+  name         String
+  graph        Json
+  version      Int               @default(1)
+  triggerType  String            @default("manual") // manual | webhook | cron
+  cron         String?
+  active       Boolean           @default(false)
+  webhookToken String            @unique @default(cuid())
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  workspace    Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions     WorkflowVersion[]
+  runs         Run[]
+
+  @@index([workspaceId])
+}
+
+model WorkflowVersion {
+  id         String   @id @default(cuid())
+  workflowId String
+  version    Int
+  graph      Json
+  createdAt  DateTime @default(now())
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, version])
+}
+
+model Run {
+  id         String     @id @default(cuid())
+  workflowId String
+  status     String     @default("queued") // queued | running | success | failed | waiting
+  graph      Json // snapshot of the version that ran (so replays are exact)
+  version    Int
+  trigger    Json
+  state      Json?
+  error      String?
+  replayOf   String?
+  startedAt  DateTime   @default(now())
+  finishedAt DateTime?
+  workflow   Workflow   @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  events     RunEvent[]
+
+  @@index([workflowId, startedAt])
+}
+
+model RunEvent {
+  id        Int      @id @default(autoincrement())
+  runId     String
+  seq       Int
+  payload   Json
+  createdAt DateTime @default(now())
+  run       Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, seq])
+}
+
+model Secret {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  cipher      String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
+}
+
+// embedding is written/read with raw SQL (see src/server/rag.ts)
+model DocChunk {
+  id          String                  @id
+  workspaceId String
+  source      String
+  content     String
+  embedding   Unsupported("vector(768)")?
+  createdAt   DateTime                @default(now())
+
+  @@index([workspaceId])
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  workspaceId String?
+  userId      String?
+  action      String
+  meta        Json?
+  createdAt   DateTime @default(now())
+}
